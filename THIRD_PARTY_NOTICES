@@ -1,0 +1,8 @@
+# Third-party notices
+
+The exported dwb clients depend on:
+
+- github.com/Microsoft/go-winio — MIT License
+- golang.org/x/sys — BSD-3-Clause License
+
+Run `go mod graph` and inspect the release SBOM for the exact dependency set of a release.

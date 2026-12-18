@@ -1,0 +1,6 @@
+dwb clients
+Copyright 2026 VeSofts
+
+Licensed under the Apache License, Version 2.0.
+
+This distribution includes github.com/Microsoft/go-winio and golang.org/x/sys. Their license texts and notices remain available in their upstream repositories and module distributions.
