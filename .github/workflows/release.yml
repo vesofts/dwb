@@ -1,0 +1,64 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test ./...
+      - run: go vet ./...
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: sigstore/cosign-installer@v3
+      - uses: anchore/sbom-action/download-syft@v0
+      - name: Build clients
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          version=${GITHUB_REF_NAME}
+          build() {
+            local os=$1 arch=$2 name=$3 pkg=$4
+            shift 4
+            env "$@" GOOS="$os" GOARCH="$arch" CGO_ENABLED=0               go build -trimpath -ldflags "-s -w -X main.version=$version" -o "dist/$name" "$pkg"
+          }
+          for spec in             'linux amd64 Linux-x86_64'             'linux arm64 Linux-aarch64'             'darwin amd64 Darwin-x86_64'             'darwin arm64 Darwin-arm64'; do
+            set -- $spec
+            build "$1" "$2" "dwb-$3" ./cmd/dwb
+            build "$1" "$2" "dwb-host-$3" ./cmd/dwb-host
+          done
+          build linux arm dwb-host-Linux-armv6l ./cmd/dwb-host GOARM=6
+          build linux mipsle dwb-host-Linux-mipsle ./cmd/dwb-host GOMIPS=softfloat
+          build linux mips dwb-host-Linux-mips ./cmd/dwb-host GOMIPS=softfloat
+          syft dir:. -o spdx-json=dist/sbom.spdx.json
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Sign checksums
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
