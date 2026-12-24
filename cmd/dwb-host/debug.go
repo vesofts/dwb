@@ -63,7 +63,7 @@ func runCheck(relay, key string) int {
 	}
 	resp.Body.Close()
 	line(resp.StatusCode == 200, L("relay reachable (HTTP %d, %d ms)"), resp.StatusCode, time.Since(t0).Milliseconds())
-	if r, err := c.Get(relay + "/version.json"); err == nil {
+	if r, err := c.Get(relay + "/v1/host/release"); err == nil {
 		var v struct{ Version string }
 		_ = json.NewDecoder(r.Body).Decode(&v)
 		r.Body.Close()

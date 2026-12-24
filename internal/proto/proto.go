@@ -27,6 +27,8 @@ const (
 	// HeaderClientAck: "1" on every dwb request from a build that acknowledges
 	// the console messages it printed (Request.Ack, POST /v1/client/ack).
 	HeaderClientAck = "X-Dwb-Ack"
+	// HeaderClientReminder: client renders relay hints separately from tool output.
+	HeaderClientReminder = "X-Dwb-Reminder"
 	// HeaderUpdateID, on /v1/host/resume: the update run (OpUpdate Args[1])
 	// that restarted this dwb-host, so the relay confirms that very restart.
 	HeaderUpdateID = "X-Dwb-Update"
@@ -49,15 +51,26 @@ const (
 	// host. Args[0] is the tool, the rest are its arguments; Stdin carries text
 	// payloads (typed text, a memory value); results come back in Output and
 	// Files (a screenshot is a PNG File).
-	OpPhone   = "phone"
-	OpSay     = "say"
-	OpWait    = "wait"
-	OpBye     = "bye"
-	OpPing    = "ping"
-	OpContext = "context" // user's agent instruction files and skill list
-	OpInput   = "input"   // relay -> host: a message the user typed in the web console
-	OpPlan    = "plan"    // agent asks the user to approve a plan
-	OpConfirm = "confirm" // agent asks the user a question (yes/no or options)
+	OpPhone = "phone"
+	// OpBrowser and OpComputer: browser use and computer use on the user's own
+	// computer. Unlike OpPhone they are not routed anywhere special: they reach
+	// the session's dwb-host like OpBash does, and the host hands them to the
+	// operator that the DWB desktop app runs (operator/). Args[0] is the
+	// command (browser: open, snapshot, click, ...; computer: a Cua Driver tool
+	// name), the rest are its arguments; Stdin carries text payloads (typed
+	// text, JavaScript, JSON arguments); results come back in Output and Files
+	// (screenshots are image Files). The relay forwards them and records them
+	// in the transcript, nothing more.
+	OpBrowser  = "browser"
+	OpComputer = "computer"
+	OpSay      = "say"
+	OpWait     = "wait"
+	OpBye      = "bye"
+	OpPing     = "ping"
+	OpContext  = "context" // user's agent instruction files and skill list
+	OpInput    = "input"   // relay -> host: a message the user typed in the web console
+	OpPlan     = "plan"    // agent asks the user to approve a plan
+	OpConfirm  = "confirm" // agent asks the user a question (yes/no or options)
 
 	// from the web console, relayed to dwb-host
 	OpAnswer   = "answer"   // the user's decision on an approval, plan or question
@@ -149,6 +162,7 @@ type File struct {
 }
 
 type Response struct {
+	Reminder string   `json:"reminder,omitempty"` // relay to capable agent only, never user input
 	ID       string   `json:"id"`
 	Output   string   `json:"output"`
 	ExitCode int      `json:"exit_code"`

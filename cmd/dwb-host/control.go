@@ -53,6 +53,11 @@ type control struct {
 
 const defaultMode = "ask"
 
+// defaultMaximum is the highest mode the web console can switch a session to
+// when no permission flag limits it. Sessions still start in defaultMode;
+// switching up needs an explicit answer from the user.
+const defaultMaximum = "full"
+
 var modeRank = map[string]int{"plan": 1, "ask": 2, "edits": 3, "full": 4}
 
 func allowedMode(mode, maximum string) bool {
@@ -101,6 +106,18 @@ func (h *host) event(source, text string) {
 	if json.NewDecoder(r.Body).Decode(&st) == nil && st.AgentOnline != nil && !*st.AgentOnline {
 		h.ui.print(cYellow + "⏺ " + cReset + L("The cloud agent is not connected; your message will be delivered when it returns. On the agent side send: ") + cBold + joinprompt.Continue(lang, st.Code) + cReset)
 	}
+}
+
+// ceiling is the highest mode the web console or a session started from it can
+// reach: set at start (-max-mode, or the default) and by the terminal. A host
+// that never set one stays at defaultMode.
+func (h *host) ceiling() string {
+	h.ctl.mu.Lock()
+	defer h.ctl.mu.Unlock()
+	if modeRank[h.ctl.maximum] == 0 {
+		return defaultMode
+	}
+	return h.ctl.maximum
 }
 
 func (h *host) mode() string {

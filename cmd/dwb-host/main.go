@@ -71,7 +71,11 @@ type host struct {
 	shareContext          bool
 	offlineTimeoutSeconds *int64 // passed only when creating a new session
 
-	connected atomic.Bool // last relay poll succeeded (engine status)
+	updateMu      sync.Mutex
+	updateTarget  atomic.Pointer[string]
+	failedVersion string // guarded by updateMu
+	retryAfter    time.Time
+	connected     atomic.Bool // last relay poll succeeded (engine status)
 
 	// waitMu guards relayBoot, the relay process seen by the last poll
 	// (proto.HeaderRelayBoot, "" for older relays), and waits, the open dwb
@@ -133,7 +137,7 @@ type openWait struct {
 
 // Explicit -mode always wins, independent of legacy flag order.
 func permissionFlags(fs *flag.FlagSet) func() string {
-	mode := fs.String("mode", defaultMode, "initial and maximum remote permissions: plan (read only, plan first), ask (approve every write and command), edits (free edits in this directory), full (no prompts); /mode in the session")
+	mode := fs.String("mode", defaultMode, "initial remote permissions (also the maximum when given explicitly): plan (read only, plan first), ask (approve every write and command), edits (free edits in this directory), full (no prompts); /mode in the session")
 	auto := fs.Bool("auto", false, "deprecated: use -mode edits")
 	full := fs.Bool("full", false, "deprecated: use -mode full")
 	return func() string {
@@ -150,7 +154,35 @@ func permissionFlags(fs *flag.FlagSet) func() string {
 	}
 }
 
+// permissionMaximum is the highest mode the web console may switch to. An
+// explicit -max-mode wins; otherwise an explicit -mode, -auto or -full also
+// limits it (as before); otherwise it is defaultMaximum. The start mode must
+// not be above it.
+func permissionMaximum(fs *flag.FlagSet, mode, maxFlag string) (string, error) {
+	maximum := defaultMaximum
+	if maxFlag != "" {
+		maximum = maxFlag
+	} else {
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "mode", "auto", "full":
+				maximum = mode
+			}
+		})
+	}
+	if modeRank[maximum] == 0 {
+		return "", fmt.Errorf("invalid -max-mode: expected plan, ask, edits or full")
+	}
+	if !allowedMode(mode, maximum) {
+		return "", fmt.Errorf("-mode %s is above the maximum %s", mode, maximum)
+	}
+	return maximum, nil
+}
+
 func main() {
+	if handled, code := maybeRunSubcommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	relay := flag.String("relay", defaultRelay, "relay base URL")
 	dir := flag.String("dir", "", "working directory (default: the current directory)")
 	fresh := flag.Bool("new", false, "start a new session; without -name it gets the next free name <folder>-2, -3, …")
@@ -160,6 +192,7 @@ func main() {
 	key := flag.String("key", "", "account key from the web console; saved, so sessions you start appear under your account (env DWB_KEY)")
 	share := flag.Bool("share-context", false, "share local agent instructions, skill names and handoff metadata with the agent")
 	permissionMode := permissionFlags(flag.CommandLine)
+	maxMode := flag.String("max-mode", "", "highest permission the web console may switch to (default full; with an explicit -mode it is that mode)")
 	offlineTimeout := flag.Int64("offline-timeout-seconds", -1, "agent offline timeout for a new session; 0 disables it")
 	flag.StringVar(&sessionGroup, "group", "", "session group shown in the web console")
 	headless := flag.Bool("headless", false, "no terminal input: the session is driven from the web console")
@@ -168,12 +201,17 @@ func main() {
 	debug := flag.Bool("debug", false, "write a trace of relay calls and requests to ~/.dwb-host/logs/debug-<session>.log (env DWB_DEBUG=1)")
 	check := flag.Bool("check", false, "test the connection to the relay and the account key, then exit")
 	showVersion := flag.Bool("version", false, "print the version and exit")
-	noUpdate := flag.Bool("no-update", false, "compatibility flag; unsigned automatic updates are disabled")
+	noUpdate := flag.Bool("no-update", false, "disable automatic host updates")
 	langFlag := flag.String("lang", "", "language: en, zh, zh-TW, de, ja (default: from the locale)")
 	flag.Parse()
 	mode := permissionMode()
 	if modeNames[mode] == "" {
 		fmt.Fprintln(os.Stderr, "invalid -mode: expected plan, ask, edits or full")
+		os.Exit(2)
+	}
+	maximum, err := permissionMaximum(flag.CommandLine, mode, *maxMode)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	lang = detectLang(*langFlag)
@@ -244,7 +282,7 @@ func main() {
 			fmt.Println("debug log:", p)
 		}
 	}
-	h.ctl.mode, h.ctl.maximum = mode, mode
+	h.ctl.mode, h.ctl.maximum = mode, maximum
 	h.shareContext = *share
 	h.ui.onSubmit = h.onSubmit
 	h.ui.headless = *headless
@@ -582,6 +620,9 @@ func (h *host) endSession() {
 }
 
 func (h *host) loop() {
+	if h.updatesEnabled() {
+		go h.watchRelease()
+	}
 	poll := &http.Client{Timeout: 40 * time.Second}
 	backoff := time.Duration(0)
 	for {
@@ -591,6 +632,7 @@ func (h *host) loop() {
 		if h.daemon {
 			req.Header.Set(proto.HeaderOfflineTimeout, "1")
 		}
+		h.advertiseUpdate(req)
 		if h.pollUpdateID != "" { // restarted for an update: ready now, say which
 			req.Header.Set(proto.HeaderUpdateID, h.pollUpdateID)
 		}
@@ -975,6 +1017,17 @@ func (h *host) handle(pr *proto.Request, boot string) {
 		return
 	}
 	if pr.Op == proto.OpUpdate {
+		if len(pr.Args) != 2 || pr.Args[1] == "" || !h.readyToRestart(pr.Args[0]) {
+			why := h.updateRefusal()
+			if !h.ui.headless {
+				why = proto.UpdateTerminal
+			} else if why == "" {
+				why = proto.UpdateBusy
+			}
+			resp.Output, resp.ExitCode = why, proto.UpdateRefusedExit
+			h.send(resp)
+			return
+		}
 		var stop bool
 		resp.Output, resp.ExitCode, stop = h.updateRequest()
 		if !stop {
@@ -1055,6 +1108,12 @@ func (h *host) handle(pr *proto.Request, boot string) {
 	case proto.OpPullImg:
 		resp.Output, resp.Files, resp.ExitCode = h.pullImg(pr.Args)
 		h.ui.activity("Image", arg, strings.Split(strings.TrimSpace(resp.Output), "\n"), resp.ExitCode != 0)
+	case proto.OpBrowser, proto.OpComputer:
+		title, shown, _ := operatorActivity(pr, "", nil, 0)
+		h.ui.setTool(title + " " + shown)
+		resp.Output, resp.Files, resp.ExitCode = h.operator(pr)
+		_, _, detail := operatorActivity(pr, resp.Output, resp.Files, resp.ExitCode)
+		h.ui.activity(title, shown, detail, resp.ExitCode != 0)
 	case proto.OpSay:
 		h.ui.print(answer(pr.Stdin))
 	case proto.OpWait:

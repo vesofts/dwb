@@ -36,6 +36,8 @@ type session struct {
 
 const usage = `usage (any command but say/wait/bye takes -say 'note' to show progress first):
   dwb join <relay-url> <code>
+  dwb mcp [--key wbk_...] [--relay https://getdwb.com]
+  dwb setup [--key wbk_...] [--relay https://getdwb.com]
   dwb read <path>[:start-end]... [-offset N] [-limit N] [-force]
   dwb write <path>            < content
   dwb edit <path> [-all]      < OLD/NEW blocks
@@ -47,6 +49,8 @@ const usage = `usage (any command but say/wait/bye takes -say 'note' to show pro
   dwb plan                    < plan (Markdown): ask the user to approve it
   dwb confirm <question> [-options 'A|B|C']: ask the user a question
   dwb phone <tool> ...        operate the user's phone (see dwb help phone)
+  dwb browser <cmd> ...       operate a real browser on the user's computer (see dwb help browser)
+  dwb computer <tool> ...     operate the user's desktop apps (see dwb help computer)
   dwb bye                     < farewell
   dwb ping
   dwb help [command]`
@@ -103,7 +107,9 @@ added; [NO DECISION YET] run the same command again.`,
 	"bye": `dwb bye < farewell
 Closes the user's terminal. Only when the user ends the session or after
 [SESSION CLOSED].`,
-	"phone": phoneUsage,
+	"phone":    phoneUsage,
+	"browser":  browserUsage,
+	"computer": computerUsage,
 }
 
 const phoneUsage = `dwb phone <tool> ... — operate the user's phone (Mika executor):
@@ -139,6 +145,10 @@ func main() {
 	switch op {
 	case "join":
 		os.Exit(join(args))
+	case "mcp":
+		os.Exit(runMCP(args))
+	case "setup":
+		os.Exit(runSetup(args))
 	case "help", "-h", "--help":
 		if len(args) > 0 && help[args[0]] != "" {
 			fmt.Println(help[args[0]])
@@ -176,6 +186,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, phoneUsage)
 			os.Exit(2)
 		}
+	case proto.OpBrowser, proto.OpComputer:
+		if err := operatorArgs(req, op, args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, help[op])
+			os.Exit(2)
+		}
 	case proto.OpRead, proto.OpBGWait, proto.OpPullImg, proto.OpPing:
 	default:
 		fmt.Fprintln(os.Stderr, usage)
@@ -204,13 +220,15 @@ func main() {
 		req.Timeout = 120
 	case proto.OpPhone:
 		req.Timeout = 120 // screenshots and UI dumps take a moment on the phone
+	case proto.OpBrowser, proto.OpComputer:
+		req.Timeout = 120 // page loads and window snapshots can be slow
 	}
 	resp, err := s.callWithAcks(req)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "relay error:", err)
 		os.Exit(1)
 	}
-	code, werr := renderTo(os.Stdout, resp)
+	code, werr := renderAgentResult(os.Stdout, os.Stderr, resp)
 	if werr == nil && resp.Inbox == "" {
 		s.ackPrinted(resp.MsgIDs) // only what reached the agent's output
 	}
@@ -324,6 +342,7 @@ func (s *session) post(path string, v any) (*proto.Response, error) {
 		hr.Header.Set("Authorization", "Bearer "+s.ClientToken)
 		hr.Header.Set("Content-Type", "application/json")
 		hr.Header.Set(proto.HeaderClientAck, "1")
+		hr.Header.Set(proto.HeaderClientReminder, "1")
 		resp, err := (&http.Client{Timeout: 70 * time.Second}).Do(hr)
 		if err != nil {
 			lastErr = err
@@ -363,6 +382,14 @@ func renderTo(w io.Writer, r *proto.Response) (int, error) {
 		_ = f.Sync() // a pipe or terminal returns an error here; not a failure
 	}
 	return code, err
+}
+
+func renderAgentResult(stdout, stderr io.Writer, r *proto.Response) (int, error) {
+	code, err := renderTo(stdout, r)
+	if r.Reminder != "" {
+		fmt.Fprintln(stderr, "[DWB REMINDER]", r.Reminder)
+	}
+	return code, err // only the original output determines message ACKs
 }
 
 func render(w io.Writer, r *proto.Response) int {

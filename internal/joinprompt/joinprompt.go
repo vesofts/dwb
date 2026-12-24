@@ -75,6 +75,12 @@ func Continue(lang, code string) string {
 	if !joinCode.MatchString(code) {
 		return "Invalid join code."
 	}
-	prefix := map[string]string{"zh": "继续 ", "zh-TW": "繼續 ", "en": "continue ", "de": "weiter ", "ja": "続行 "}
-	return prefix[NormalizeLang(lang)] + code
+	prompts := map[string]string{
+		"zh":    "继续 %s。用 dwb say 发送进度和最终结果，再用 dwb wait 等待我的下一条消息。",
+		"zh-TW": "繼續 %s。用 dwb say 傳送進度和最終結果，再用 dwb wait 等待我的下一則訊息。",
+		"en":    "continue %s. Use dwb say to send progress and final results, then use dwb wait to wait for my next message.",
+		"de":    "weiter %s. Sende Fortschritte und Endergebnisse mit dwb say und warte dann mit dwb wait auf meine nächste Nachricht.",
+		"ja":    "続行 %s。dwb say で進捗と最終結果を送り、次に dwb wait で私の次のメッセージを待ってください。",
+	}
+	return fmt.Sprintf(prompts[NormalizeLang(lang)], code)
 }

@@ -109,6 +109,59 @@ func TestLocalPermissionCeiling(t *testing.T) {
 	}
 }
 
+func TestPermissionMaximum(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		want string // "" = must be rejected
+	}{
+		// default: start in ask, the web console may switch up to full
+		{"", "full"},
+		// an explicit -mode still limits the ceiling
+		{"-mode ask", "ask"}, {"-mode plan", "plan"}, {"-mode edits", "edits"}, {"-mode full", "full"},
+		{"-auto", "edits"}, {"-full", "full"},
+		{"-mode ask -max-mode full", "full"}, {"-max-mode edits", "edits"}, {"-max-mode plan", ""},
+		{"-mode full -max-mode ask", ""}, {"-max-mode wrong", ""},
+	} {
+		fs := flag.NewFlagSet("host", flag.ContinueOnError)
+		getMode := permissionFlags(fs)
+		maxMode := fs.String("max-mode", "", "")
+		if err := fs.Parse(strings.Fields(tc.args)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := permissionMaximum(fs, getMode(), *maxMode)
+		if tc.want == "" {
+			if err == nil {
+				t.Errorf("%q: accepted, maximum %q", tc.args, got)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%q: got %q, %v; want %q", tc.args, got, err, tc.want)
+		}
+	}
+}
+
+func TestSessionsInheritCeiling(t *testing.T) {
+	h := &host{relay: "https://relay.test"}
+	h.ctl.mode, h.ctl.maximum = "ask", "full" // the default daemon
+	if h.childMode(defaultMode) != "ask" || h.childMode("full") != "full" || !allowedMode("full", h.ceiling()) {
+		t.Fatal("daemon with the default ceiling must start in ask and allow full")
+	}
+	if got := strings.Join(h.sessionArgs("/d", "n", "g", "ask"), " "); !strings.HasSuffix(got, "-mode ask -max-mode full") {
+		t.Fatalf("child args lose the ceiling: %s", got)
+	}
+	h.ctl.mode, h.ctl.maximum = "edits", "edits" // lowered at the terminal
+	if h.childMode("full") != "edits" || allowedMode("full", h.ceiling()) {
+		t.Fatal("terminal ceiling bypassed")
+	}
+	if got := strings.Join(h.sessionArgs("/d", "n", "g", "ask"), " "); !strings.HasSuffix(got, "-mode ask -max-mode edits") {
+		t.Fatalf("child args exceed the daemon ceiling: %s", got)
+	}
+	if (&host{}).ceiling() != "ask" {
+		t.Fatal("a host that never set a ceiling must stay at ask")
+	}
+}
+
 func TestPrivateHostState(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -167,16 +220,6 @@ func TestPrivateHostState(t *testing.T) {
 	h.shareContext = true
 	if got := h.collectContext(); !strings.Contains(got, "LOCAL INSTRUCTIONS") || strings.Contains(got, "SECRET") {
 		t.Fatalf("unexpected opt-in context %q", got)
-	}
-}
-
-func TestRejectUnsignedRelayUpdate(t *testing.T) {
-	h := &host{probeFn: func(string) (string, error) { return "vold", nil }}
-	if out, code := h.prepareBinary("vnew"); code == 0 || !strings.Contains(out, "disabled") {
-		t.Fatalf("unsigned update: %d %s", code, out)
-	}
-	if _, code := h.prepareBinary("vold"); code != 0 {
-		t.Fatal("already installed version rejected")
 	}
 }
 

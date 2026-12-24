@@ -17,6 +17,12 @@ func TestNeedsUpdate(t *testing.T) {
 		cur, latest string
 		want        bool
 	}{
+		{"v1.9.0", "v1.10.0", true},
+		{"v2.0.0", "v1.99.0", false},
+		{"v2.0.0-rc.9", "v2.0.0-rc.10", true},
+		{"v1.0.0", "v1.0.0-beta", false},
+		{"v1.0.0", "v1.0.0+build", false},
+		{"dev", "v1.0.0", false},
 		{"dev", "vk3x9q2", false}, // dev never updates
 		{"dev", "2026.11.13.1200", false},
 		{"vk3x9q2", "vk3x9q2", false}, // same build

@@ -393,6 +393,17 @@ func (h *host) restartOp(args []string) (string, int) {
 		if len(args) < 2 || args[1] == "" {
 			return "restart prepare: version needed", 2
 		}
+		if len(args) >= 5 {
+			dir, name, msg, code := h.savedSessionArgs(args[2], args[3])
+			if code != 0 {
+				return msg, code
+			}
+			var ss savedSession
+			data, err := os.ReadFile(filepath.Join(sessionDir(), name+".json"))
+			if err != nil || json.Unmarshal(data, &ss) != nil || ss.Code != args[4] || ss.Relay != h.relay || ss.HostToken == "" || ss.Dir != dir || privatePath(dir) || h.runState(name) != runHeld {
+				return "cannot confirm managed session", 1
+			}
+		}
 		return h.prepareBinary(args[1])
 	case proto.RestartStart:
 		if len(args) < 5 || args[4] == "" {
@@ -439,8 +450,17 @@ func (h *host) restartSession(dir, name, updateID string) (string, int) {
 	return "started", 0
 }
 
-// prepareBinary only accepts an already installed version in production.
+// prepareBinary must confirm the relay version before asking a session to stop.
 func (h *host) prepareBinary(want string) (string, int) {
+	if h.probeFn == nil && h.installFn == nil {
+		if !h.updatesEnabled() || want == "" {
+			return "host updates require an enabled HTTPS relay", 1
+		}
+		if _, err := h.syncRelease(want); err != nil {
+			return err.Error(), 1
+		}
+		return "ready", 0
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err.Error(), 1
@@ -457,7 +477,7 @@ func (h *host) prepareBinary(want string) (string, int) {
 	}
 	install := h.installFn
 	if install == nil {
-		return "Unsigned updates disabled; install a verified build locally.", 1
+		return "host installer unavailable", 1
 	}
 	if err := install(want); err != nil {
 		return "could not install dwb-host " + want + ": " + err.Error(), 1

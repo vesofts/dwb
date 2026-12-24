@@ -7,7 +7,9 @@ package main
 // provides an additional authorization check.
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -247,6 +249,14 @@ func writeJSONBytes(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// keyID is a short one-way fingerprint of the account key. The app compares it
+// with its own key's fingerprint to tell which account this engine is
+// registered under, without the key itself ever being reported.
+func keyID(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:8])
+}
+
 // engineStatus: what the app needs to show the machine's state.
 func (h *host) engineStatus(w http.ResponseWriter, _ *http.Request) {
 	var machine struct {
@@ -257,7 +267,7 @@ func (h *host) engineStatus(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSONBytes(w, http.StatusOK, map[string]any{
 		"version": version, "pid": os.Getpid(), "relay": h.relay,
-		"machine_code": machine.Code, "online": h.connected.Load(),
+		"machine_code": machine.Code, "online": h.connected.Load(), "key_id": keyID(h.key),
 		"started": h.eng.started, "running": h.eng.running(),
 	})
 }

@@ -1,6 +1,6 @@
 package main
 
-// Relay checksums do not authenticate releases. Never auto-install relay binaries.
+// The configured HTTPS relay is the update authority. Its SHA-256 detects transfer errors.
 
 import (
 	"context"
@@ -41,24 +41,74 @@ func platformFor(goos, goarch string) string {
 	return os_ + "-" + arch
 }
 
-// Release versions are either the legacy build date (2026.11.13.1200) or
-// v<random> (lowercase letters/digits). "v" sorts after any digit, so
-// pre-migration clients, which update when latest > theirs, move to the
-// first random build by themselves.
+// SF publishes semantic versions; SP uses opaque random identifiers. Older
+// hosts used dates. Compare SemVer numeric parts without machine-word overflow.
 var (
 	dateVersion   = regexp.MustCompile(`^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$`)
 	randomVersion = regexp.MustCompile(`^v[0-9a-z]+$`)
 )
 
+var semantic = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+
+func numeric(s string) bool { return strings.Trim(s, "0123456789") == "" }
+func semanticParts(version string) []string {
+	if len(version) > 128 {
+		return nil
+	}
+	parts := semantic.FindStringSubmatch(version)
+	if parts == nil {
+		return nil
+	}
+	for _, p := range strings.Split(parts[5], ".") {
+		if numeric(p) && len(p) > 1 && p[0] == '0' {
+			return nil
+		}
+	}
+	return parts
+}
+
+func newerSemantic(a, b []string) bool {
+	for i := 1; i <= 3; i++ {
+		if a[i] != b[i] {
+			return greater(a[i], b[i])
+		}
+	}
+	if a[5] == "" || b[5] == "" {
+		return b[5] != ""
+	}
+	x, y := strings.Split(a[5], "."), strings.Split(b[5], ".")
+	for i := 0; i < min(len(x), len(y)); i++ {
+		if x[i] != y[i] {
+			return greater(x[i], y[i])
+		}
+	}
+	return len(x) > len(y)
+}
+
+func greater(a, b string) bool {
+	if numeric(a) != numeric(b) {
+		return numeric(b)
+	}
+	if numeric(a) && len(a) != len(b) {
+		return len(a) > len(b)
+	}
+	return a > b
+}
+
 // needsUpdate reports whether a client at cur should replace itself with the
 // published latest. Random versions carry no order, so any difference is new;
 // date versions only move forward; a random build never goes back to a date
-// one. dev builds and anything not in either format (hand-built versions) are
+// one. Semantic releases only move forward. dev and unknown builds are
 // never replaced.
 func needsUpdate(cur, latest string) bool {
 	switch {
 	case cur == "dev" || cur == latest:
 		return false
+	case semanticParts(latest) != nil:
+		if old := semanticParts(cur); old != nil {
+			return newerSemantic(semanticParts(latest), old)
+		}
+		return randomVersion.MatchString(cur) || dateVersion.MatchString(cur)
 	case randomVersion.MatchString(latest):
 		return dateVersion.MatchString(cur) || randomVersion.MatchString(cur)
 	case dateVersion.MatchString(latest):
@@ -119,6 +169,10 @@ func probeVersion(path string) (string, error) {
 // SHA-256 and that the binary reports wantVersion, then atomically renames it
 // over exe. On any failure exe is untouched and the temp file removed.
 func installUpdate(exe string, body io.Reader, wantSHA, wantVersion string, probe func(string) (string, error)) (err error) {
+	st, err := os.Lstat(exe)
+	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0122 != 0100 || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return errors.New("unsafe host executable")
+	}
 	f, err := os.CreateTemp(filepath.Dir(exe), ".dwb-host-update-*")
 	if err != nil {
 		return fmt.Errorf("%w: %v", errNotWritable, err)
@@ -130,7 +184,10 @@ func installUpdate(exe string, body io.Reader, wantSHA, wantVersion string, prob
 		}
 	}()
 	sum := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, sum), body)
+	n, err := io.Copy(io.MultiWriter(f, sum), io.LimitReader(body, maxHostBytes+1))
+	if err == nil && (n == 0 || n > maxHostBytes) {
+		err = errors.New("invalid host download size")
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -143,7 +200,7 @@ func installUpdate(exe string, body io.Reader, wantSHA, wantVersion string, prob
 	if hex.EncodeToString(sum.Sum(nil)) != wantSHA {
 		return errors.New("checksum mismatch")
 	}
-	if err = os.Chmod(tmp, 0o755); err != nil {
+	if err = os.Chmod(tmp, st.Mode().Perm()); err != nil {
 		return err
 	}
 	got, perr := probe(tmp)

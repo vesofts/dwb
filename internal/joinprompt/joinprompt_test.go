@@ -36,7 +36,7 @@ func TestMessages(t *testing.T) {
 					t.Errorf("missing %q in %q", s, m)
 				}
 			}
-			if got := Continue(tc.lang, "abc"); got != tc.continuation {
+			if got := Continue(tc.lang, "abc"); !strings.HasPrefix(got, tc.continuation) || !strings.Contains(got, "dwb say") || !strings.Contains(got, "dwb wait") {
 				t.Errorf("got %q", got)
 			}
 		})

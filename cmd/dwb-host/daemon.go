@@ -127,7 +127,7 @@ func (h *host) startSession(args []string) (string, int) {
 	if args[3] == "" {
 		args[3] = h.childMode(defaultMode)
 	}
-	if !allowedMode(args[3], h.mode()) {
+	if !allowedMode(args[3], h.ceiling()) {
 		return "invalid mode or above local permission limit", 2
 	}
 	dir, name, group := h.abs(args[0]), strings.TrimSpace(args[1]), strings.TrimSpace(args[2])
@@ -191,10 +191,16 @@ func (h *host) childMode(saved string) string {
 	if modeNames[saved] == "" {
 		saved = defaultMode
 	}
-	if maximum := h.mode(); !allowedMode(saved, maximum) {
+	if maximum := h.ceiling(); !allowedMode(saved, maximum) {
 		return maximum
 	}
 	return saved
+}
+
+// sessionArgs is the command line of a headless session started by this
+// daemon: the session starts in mode and inherits the daemon's ceiling.
+func (h *host) sessionArgs(dir, name, group, mode string) []string {
+	return []string{"-relay", h.relay, "-dir", dir, "-name", name, "-group", group, "-headless", "-mode", mode, "-max-mode", h.ceiling()}
 }
 
 // spawnSession starts a detached headless dwb-host for the named session and
@@ -214,7 +220,7 @@ func (h *host) spawnSession(dir, name, group, mode string, noUpdate bool, update
 		}
 		mode = h.childMode(ss.Mode)
 	}
-	if !allowedMode(mode, h.mode()) {
+	if !allowedMode(mode, h.ceiling()) {
 		return nil, fmt.Errorf("invalid mode or above local permission limit")
 	}
 	self, err := os.Executable()
@@ -228,11 +234,11 @@ func (h *host) spawnSession(dir, name, group, mode string, noUpdate bool, update
 		return nil, err
 	}
 	defer logf.Close()
-	args := []string{"-relay", h.relay, "-dir", dir, "-name", name, "-group", group, "-headless", "-mode", mode}
+	args := h.sessionArgs(dir, name, group, mode)
 	if h.shareContext {
 		args = append(args, "-share-context")
 	}
-	if noUpdate {
+	if noUpdate && updateID == "" {
 		args = append(args, "-no-update")
 	}
 	if len(timeout) > 0 && timeout[0] != "" {
