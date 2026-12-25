@@ -17,8 +17,8 @@ import (
 
 // maybeRunSubcommand lets dwb-host act as a single-binary CLI for MCP and Agent Skill setup:
 //
-//	dwb-host mcp [-key wbk_...] [-relay https://getdwb.com]
-//	dwb-host setup-agent [-key wbk_...] [-relay https://getdwb.com]
+//	dwb-host mcp [-key dwbk_...] [-relay https://getdwb.com]
+//	dwb-host setup-agent [-key dwbk_...] [-relay https://getdwb.com]
 //	dwb-host skill [-relay https://getdwb.com]
 func maybeRunSubcommand(args []string) (handled bool, code int) {
 	if len(args) == 0 {
@@ -45,7 +45,7 @@ func runHostMCP(args []string) int {
 	}
 	k := loadKey(*flagKey)
 	if k == "" {
-		fmt.Fprintln(os.Stderr, "dwb-host mcp: missing account key (pass -key wbk_... or run dwb-host -key ... once)")
+		fmt.Fprintln(os.Stderr, "dwb-host mcp: missing account key (pass -key dwbk_... or run dwb-host -key ... once)")
 		return 2
 	}
 	endpoint := strings.TrimRight(strings.TrimSpace(*relayURL), "/") + "/mcp"
@@ -151,7 +151,7 @@ func runHostSetupAgent(args []string) int {
 
 	k := loadKey(*flagKey)
 	if k == "" {
-		fmt.Printf("No account key found. Pass -key wbk_... to auto-configure Remote MCP (%s/mcp).\n", base)
+		fmt.Printf("No account key found. Pass -key dwbk_... to auto-configure Remote MCP (%s/mcp).\n", base)
 		return 0
 	}
 	mcpURL := base + "/mcp"

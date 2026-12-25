@@ -18,11 +18,11 @@ import (
 var defaultRelayURL = "https://getdwb.com"
 
 // runMCP runs a stdio JSON-RPC 2.0 MCP server that forwards every request to
-// POST <relay>/mcp using either an account key (wbk_...) or .dwb/session.json.
+// POST <relay>/mcp using either an account key (dwbk_...) or .dwb/session.json.
 func runMCP(args []string) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	relay := fs.String("relay", os.Getenv("DWB_RELAY"), "relay base URL (default: https://getdwb.com)")
-	key := fs.String("key", os.Getenv("DWB_KEY"), "account key (wbk_...) or session client token")
+	key := fs.String("key", os.Getenv("DWB_KEY"), "account key (dwbk_...) or session client token")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -40,7 +40,7 @@ func runMCP(args []string) int {
 		base = defaultRelayURL
 	}
 	if tok == "" {
-		fmt.Fprintln(os.Stderr, "dwb mcp: pass --key wbk_... (or set DWB_KEY, or run inside a joined .dwb directory)")
+		fmt.Fprintln(os.Stderr, "dwb mcp: pass --key dwbk_... (or set DWB_KEY, or run inside a joined .dwb directory)")
 		return 2
 	}
 	return serveStdioMCP(base+"/mcp", tok, os.Stdin, os.Stdout, os.Stderr)
@@ -109,7 +109,7 @@ func writeMCPError(out io.Writer, rawReq []byte, code int, msg string) {
 func runSetup(args []string) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	relay := fs.String("relay", os.Getenv("DWB_RELAY"), "relay base URL")
-	key := fs.String("key", os.Getenv("DWB_KEY"), "account key (wbk_...)")
+	key := fs.String("key", os.Getenv("DWB_KEY"), "account key (dwbk_...)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -140,7 +140,7 @@ func runSetup(args []string) int {
 
 	tok := strings.TrimSpace(*key)
 	if tok == "" {
-		fmt.Printf("Next: run `dwb setup --key wbk_YOUR_KEY` to auto-configure Remote MCP (%s/mcp)\n", base)
+		fmt.Printf("Next: run `dwb setup --key dwbk_YOUR_KEY` to auto-configure Remote MCP (%s/mcp)\n", base)
 		return 0
 	}
 	mcpURL := base + "/mcp"

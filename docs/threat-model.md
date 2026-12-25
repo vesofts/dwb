@@ -4,7 +4,7 @@
 
 - Local source code, documents, credentials, networks, and connected devices.
 - Account keys, device keys, session tokens, and approval decisions.
-- Commands, file contents, diffs, output, messages, and transcript history.
+- Commands, file contents, diffs, output, messages, shared context, and transcript history.
 - Release artifacts and update metadata.
 
 ## Trust boundaries
@@ -19,23 +19,29 @@
 
 ### Malicious or prompt-injected agent
 
-An agent can request destructive commands or sensitive files. Use `ask` or `plan`, review approvals, select a narrow workspace, and run the host as a least-privileged OS user. Permission modes are not a sandbox.
+An agent can request destructive commands or sensitive files. Start in `ask` or `plan`, review approvals, select a narrow workspace, and run the host as a least-privileged OS user. With no permission flags the host starts in `ask` but permits an intentional Web Console change up to the default local ceiling of `full`; use `-mode ask` or `-max-mode ask` when a hard `ask` ceiling is required. Permission modes are not a sandbox.
 
 ### Compromised relay
 
-The relay can observe relayed plaintext and attempt to deliver operations. The host-enforced maximum permission prevents silent privilege escalation, but a compromised relay remains able to observe data that a permitted operation returns. End the session, rotate the account key, and stop the host if compromise is suspected.
+The relay can observe relayed plaintext, attempt to deliver operations, and—when production v1.2 automatic updates are enabled—act as the host update authority. The local permission ceiling limits operation modes, but it does not make relay-visible data secret.
+
+The automatic updater verifies a SHA-256 supplied by the same HTTPS relay that supplies the binary. This catches a mismatch or transfer corruption, not a malicious publisher substitution: a compromised relay can serve a binary and matching digest. Disable updates with `-no-update` or `DWB_NO_UPDATE=1`, stop the host, end affected sessions, and rotate account credentials if relay compromise is suspected.
 
 ### Stolen account/session token
 
-Tokens are bearer credentials. Store them only in the protected host state directory, rotate them through the console, and revoke affected sessions. Device signatures do not make a stolen user token harmless.
+Tokens are bearer credentials. Store them only in the protected host state directory, rotate them through the console, and revoke affected sessions. Device request signatures do not make a stolen user token harmless.
 
 ### Local user or malware
 
-A process running as the same OS user may read host memory/state or interfere with terminal approvals. OS account security is outside dwb's boundary.
+A process running as the same OS user may read host memory/state, replace trusted local files, or interfere with terminal approvals. OS account security is outside dwb's boundary.
+
+### Context disclosure
+
+Local instruction files and skill or handoff metadata can reveal sensitive details. Context sharing is off by default; enable `-share-context` only after reviewing what may be sent through the relay.
 
 ### Supply-chain compromise
 
-Release artifacts are versioned and checked against a signed manifest and provenance. Automatic update is disabled when verification fails. Users should verify GitHub release attestations and checksums.
+Production v1.2 automatic updates do not verify an independent publisher signature. GitHub releases may separately provide checksums, attestations, or provenance for manual verification, but users must confirm that those assets exist for the exact release. The source workflow alone is not evidence that v1.2 was signed.
 
 ### Transcript disclosure
 

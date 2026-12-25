@@ -36,8 +36,8 @@ type session struct {
 
 const usage = `usage (any command but say/wait/bye takes -say 'note' to show progress first):
   dwb join <relay-url> <code>
-  dwb mcp [--key wbk_...] [--relay https://getdwb.com]
-  dwb setup [--key wbk_...] [--relay https://getdwb.com]
+  dwb mcp [--key dwbk_...] [--relay https://getdwb.com]
+  dwb setup [--key dwbk_...] [--relay https://getdwb.com]
   dwb read <path>[:start-end]... [-offset N] [-limit N] [-force]
   dwb write <path>            < content
   dwb edit <path> [-all]      < OLD/NEW blocks
